@@ -16,9 +16,9 @@ import (
 	fdpb "github.com/buildbuddy-io/buildbuddy/proto/failure_details"
 )
 
-func ToBazelEvents(buckBuildEvent *bepb.BuildEvent_BuckEvent) ([]*bespb.BuildEvent, error) {
+func ToBazelEvents(buckBuildEvent *bepb.BuildEvent_BuildToolEvent) ([]*bespb.BuildEvent, error) {
 	var buckEvent buckdata.BuckEvent
-	if err := buckBuildEvent.BuckEvent.UnmarshalTo(&buckEvent); err != nil {
+	if err := buckBuildEvent.BuildToolEvent.UnmarshalTo(&buckEvent); err != nil {
 		return nil, err
 	}
 	b, err := protojson.MarshalOptions{Multiline: true}.Marshal(&buckEvent)

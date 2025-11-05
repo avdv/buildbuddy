@@ -772,7 +772,7 @@ func readBazelEvent(obe *pepb.OrderedBuildEvent) ([]*build_event_stream.BuildEve
 		var out build_event_stream.BuildEvent
 		err := buildEvent.BazelEvent.UnmarshalTo(&out)
 		return []*build_event_stream.BuildEvent{&out}, err
-	case *bepb.BuildEvent_BuckEvent:
+	case *bepb.BuildEvent_BuildToolEvent:
 		return buck.ToBazelEvents(buildEvent)
 	}
 	return nil, fmt.Errorf("Not a bazel/buck event %s", obe)
