@@ -1,0 +1,28 @@
+app:
+  log_error_stack_traces: true
+  streaming_http_enabled: true
+  invocation_log_streaming_enabled: true
+  build_buddy_url: "http://localhost:8080"
+  default_redis_target: "localhost:6379"
+
+auth:
+  enable_anonymous_usage: true
+
+database:
+  data_source: "sqlite3:///tmp/buildbuddy_bb_clientd_test.db"
+
+storage:
+  ttl_seconds: 86400  # One day
+  disk:
+    root_directory: /tmp/buildbuddy_bb_clientd_test/storage
+  enable_chunked_event_logs: true
+
+cache:
+  max_size_bytes: 10000000000  # 10 GB
+  disk:
+    root_directory: /tmp/buildbuddy_bb_clientd_test/cache
+
+remote_execution:
+  enable_remote_exec: true
+
+# Remove the executor section - it's not needed in server config

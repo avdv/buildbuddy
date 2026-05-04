@@ -1,0 +1,19 @@
+executor:
+  #api_key: ""
+  app_target: "grpc://localhost:1985"
+  local_cache_size_bytes: 5000000000  # 5 GB
+  root_directory: "/tmp/buildbuddy_bb_clientd_test/executor"
+  
+  # Enable bb-clientd integration
+  enable_bb_clientd: true
+  bb_clientd_mount_base: "${HOME}/bb_clientd"
+  bb_clientd_tree_path_template: "{{.Base}}/cas/{{.Instance}}/blobs/{{.DigestFunction}}/directory/{{.Hash}}-{{.Size}}"
+
+cache:
+  max_size_bytes: 5000000000  # 5 GB
+  disk:
+    root_directory: /tmp/buildbuddy_bb_clientd_test/executor_cache
+
+storage:
+  disk:
+    root_directory: /tmp/buildbuddy_bb_clientd_test/executor_storage
