@@ -57,6 +57,7 @@ go_library(
         ],
         "@io_bazel_rules_go//go/platform:linux": [
             "//enterprise/server/remote_execution/containers/bare",
+            "//enterprise/server/remote_execution/containers/bb_clientd",
             "//enterprise/server/remote_execution/containers/docker",
             "//enterprise/server/remote_execution/containers/firecracker",
             "//enterprise/server/remote_execution/containers/ociruntime",

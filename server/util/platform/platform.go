@@ -117,6 +117,19 @@ const (
 	// restrict this property to test actions only.
 	RunUnderPropertyName = "run-under"
 
+	// BBClientdTreeMountsPropertyName specifies one or more CAS tree artifacts
+	// to be made available via a pre-running bb-clientd FUSE daemon.
+	// Each entry has the format: [<digest_function>:]<hash>/<size>:<target>
+	// where <target> is either:
+	//   - An absolute path (e.g. "/nix/store"): a symlink is created at that
+	//     path pointing to the tree in the bb-clientd FUSE filesystem.
+	//   - "env:<VAR_NAME>" (e.g. "env:NIX_STORE"): the FUSE path is injected
+	//     as the given environment variable in the command.
+	// Multiple entries can be specified as a comma-separated list.
+	// Requires the executor to be configured with --executor.enable_bb_clientd
+	// and --executor.bb_clientd_mount_base.
+	BBClientdTreeMountsPropertyName = "bb-clientd-tree-mounts"
+
 	OperatingSystemPropertyName = "OSFamily"
 	LinuxOperatingSystemName    = "linux"
 	defaultOperatingSystemName  = LinuxOperatingSystemName
@@ -171,7 +184,7 @@ const (
 
 // KnownContainerTypes are all the types that are currently supported, or were
 // previously supported.
-var KnownContainerTypes []ContainerType = []ContainerType{BareContainerType, PodmanContainerType, DockerContainerType, FirecrackerContainerType, OCIContainerType, SandboxContainerType}
+var KnownContainerTypes []ContainerType = []ContainerType{BareContainerType, PodmanContainerType, DockerContainerType, FirecrackerContainerType, OCIContainerType, SandboxContainerType, BBClientdContainerType}
 
 // CoerceContainerType returns t if it's empty or in KnownContainerTypes.
 // Otherwise it returns "Unknown".
@@ -362,6 +375,29 @@ type Properties struct {
 	// argument of the wrapper. The wrapper path must be relative to the
 	// execroot or absolute.
 	RunUnder string
+
+	// BBClientdTreeMounts specifies CAS tree artifacts to be made available
+	// via a bb-clientd FUSE daemon. Only used when WorkloadIsolationType is
+	// BBClientdContainerType.
+	BBClientdTreeMounts []BBClientdMount
+}
+
+// BBClientdMount describes a single CAS tree artifact to be made available
+// via a pre-running bb-clientd FUSE daemon.
+type BBClientdMount struct {
+	// DigestFunction is the digest function used to compute Hash/Size.
+	DigestFunction repb.DigestFunction_Value
+	// Hash is the hex-encoded digest hash of the tree.
+	Hash string
+	// Size is the size of the tree blob in bytes.
+	Size int64
+	// TargetPath, if non-empty, is the absolute path at which a symlink will
+	// be created pointing to the tree in the bb-clientd FUSE filesystem.
+	TargetPath string
+	// EnvVarName, if non-empty, is the environment variable name that will be
+	// set to the FUSE path of the tree in the bb-clientd filesystem.
+	// EnvVarName and TargetPath are mutually exclusive.
+	EnvVarName string
 }
 
 type PersistentVolume struct {
@@ -391,6 +427,10 @@ const (
 	FirecrackerContainerType ContainerType = "firecracker"
 	OCIContainerType         ContainerType = "oci"
 	SandboxContainerType     ContainerType = "sandbox"
+	// BBClientdContainerType runs commands directly on the host (like bare) but
+	// additionally makes specific CAS tree artifacts available via a pre-running
+	// bb-clientd FUSE daemon, without downloading them to disk.
+	BBClientdContainerType ContainerType = "bb_clientd"
 )
 
 // ParseProperties parses the client provided properties into a struct.
@@ -556,6 +596,7 @@ func ParseProperties(task *repb.ExecutionTask) (*Properties, error) {
 		RunnerCrashedExitCodes:    intListProp(m, runnerCrashedExitCodesPropertyName),
 		TransientErrorExitCodes:   intListProp(m, transientErrorExitCodes),
 		RunUnder:                  stringProp(m, RunUnderPropertyName, ""),
+		BBClientdTreeMounts:       parseBBClientdTreeMounts(stringListProp(m, BBClientdTreeMountsPropertyName)),
 	}, nil
 }
 
@@ -839,4 +880,105 @@ func GetEffectiveDockerNetwork(network, dockerNetwork string) (string, error) {
 
 	return "", status.InvalidArgumentErrorf(
 		"Unsupported dockerNetwork property value: %s", dockerNetwork)
+}
+
+// parseBBClientdTreeMounts parses the list of mount spec strings from the
+// BBClientdTreeMountsPropertyName platform property.
+//
+// Each entry has the format: [<digest_function>:]<hash>/<size>:<target>
+// where <target> is one of:
+//   - An absolute path (starts with "/"), e.g. "/nix/store"
+//   - "env:<VAR_NAME>", e.g. "env:NIX_STORE"
+//
+// If the digest function prefix is omitted, SHA256 is assumed.
+// Malformed entries are silently skipped with a log warning.
+func parseBBClientdTreeMounts(entries []string) []BBClientdMount {
+	if len(entries) == 0 {
+		return nil
+	}
+	mounts := make([]BBClientdMount, 0, len(entries))
+	for _, entry := range entries {
+		m, err := parseBBClientdMount(entry)
+		if err != nil {
+			log.Warningf("Skipping malformed bb-clientd-tree-mounts entry %q: %s", entry, err)
+			continue
+		}
+		mounts = append(mounts, m)
+	}
+	return mounts
+}
+
+// parseBBClientdMount parses a single mount spec entry.
+func parseBBClientdMount(entry string) (BBClientdMount, error) {
+	// Split off the target (last colon-delimited field, but env: has two parts).
+	// Format: [digest_func:]hash/size:target
+	// We split on "/" and ":" carefully:
+	//   - First, check if there's a digest function prefix (no "/" before first ":")
+	//   - Then parse hash/size
+	//   - Then the target (which may be "env:VAR" or an absolute path)
+
+	var digestFunc repb.DigestFunction_Value
+	rest := entry
+
+	// Check for optional digest function prefix (e.g., "sha256:").
+	knownFuncs := map[string]repb.DigestFunction_Value{
+		"sha256": repb.DigestFunction_SHA256,
+		"blake3": repb.DigestFunction_BLAKE3,
+		"md5":    repb.DigestFunction_MD5,
+		"sha1":   repb.DigestFunction_SHA1,
+	}
+	for prefix, fn := range knownFuncs {
+		if strings.HasPrefix(rest, prefix+":") {
+			digestFunc = fn
+			rest = rest[len(prefix)+1:]
+			break
+		}
+	}
+	if digestFunc == repb.DigestFunction_UNKNOWN {
+		digestFunc = repb.DigestFunction_SHA256
+	}
+
+	// Now rest = "<hash>/<size>:<target>".
+	// Find the slash separating hash from size.
+	slashIdx := strings.Index(rest, "/")
+	if slashIdx < 0 {
+		return BBClientdMount{}, status.InvalidArgumentErrorf("missing '/' between hash and size in %q", entry)
+	}
+	hash := rest[:slashIdx]
+	rest = rest[slashIdx+1:]
+
+	// Find the colon separating size from target.
+	before, after, ok := strings.Cut(rest, ":")
+	if !ok {
+		return BBClientdMount{}, status.InvalidArgumentErrorf("missing ':' between size and target in %q", entry)
+	}
+	sizeStr := before
+	target := after
+
+	size, err := strconv.ParseInt(sizeStr, 10, 64)
+	if err != nil {
+		return BBClientdMount{}, status.InvalidArgumentErrorf("invalid size %q in %q: %s", sizeStr, entry, err)
+	}
+	if hash == "" {
+		return BBClientdMount{}, status.InvalidArgumentErrorf("empty hash in %q", entry)
+	}
+
+	m := BBClientdMount{
+		DigestFunction: digestFunc,
+		Hash:           hash,
+		Size:           size,
+	}
+
+	if after, ok := strings.CutPrefix(target, "env:"); ok {
+		m.EnvVarName = after
+		if m.EnvVarName == "" {
+			return BBClientdMount{}, status.InvalidArgumentErrorf("empty env var name in %q", entry)
+		}
+	} else if strings.HasPrefix(target, "/") {
+		m.TargetPath = target
+	} else {
+		return BBClientdMount{}, status.InvalidArgumentErrorf("target %q in %q must be an absolute path or start with 'env:'", target, entry)
+	}
+
+	return m, nil
 }

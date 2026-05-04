@@ -5,9 +5,11 @@ package runner
 import (
 	"context"
 	"fmt"
+	"text/template"
 
 	"github.com/buildbuddy-io/buildbuddy/enterprise/server/remote_execution/container"
 	"github.com/buildbuddy-io/buildbuddy/enterprise/server/remote_execution/containers/bare"
+	"github.com/buildbuddy-io/buildbuddy/enterprise/server/remote_execution/containers/bb_clientd"
 	"github.com/buildbuddy-io/buildbuddy/enterprise/server/remote_execution/containers/docker"
 	"github.com/buildbuddy-io/buildbuddy/enterprise/server/remote_execution/containers/firecracker"
 	"github.com/buildbuddy-io/buildbuddy/enterprise/server/remote_execution/containers/ociruntime"
@@ -61,6 +63,17 @@ func (p *pool) registerContainerProviders(ctx context.Context, providers map[pla
 			return status.FailedPreconditionErrorf("Failed to initialize OCI container provider: %s", err)
 		}
 		providers[platform.OCIContainerType] = ociProvider
+	}
+
+	if executor.SupportsIsolation(platform.BBClientdContainerType) {
+		tmpl, err := template.New("bb_clientd_tree_path").Parse(executorplatform.BBClientdTreePathTemplate())
+		if err != nil {
+			return status.FailedPreconditionErrorf("Failed to parse bb_clientd tree path template: %s", err)
+		}
+		providers[platform.BBClientdContainerType] = &bb_clientd.Provider{
+			MountBase:        executorplatform.BBClientdMountBase(),
+			TreePathTemplate: tmpl,
+		}
 	}
 
 	return nil

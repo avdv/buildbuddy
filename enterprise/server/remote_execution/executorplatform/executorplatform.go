@@ -37,6 +37,10 @@ var (
 	defaultImage               = flag.String("executor.default_image", platform.Ubuntu16_04Image, "The default docker image to use to warm up executors or if no platform property is set. Ex: gcr.io/flame-public/executor-docker-default:enterprise-v1.5.4")
 	enableVFS                  = flag.Bool("executor.enable_vfs", false, "Whether FUSE based filesystem is enabled.")
 	extraEnvVars               = flag.Slice("executor.extra_env_vars", []string{}, "Additional environment variables to pass to remotely executed actions: can be specified either as a `NAME=VALUE` assignment, or just `NAME` to inherit the environment variable from the executor process.")
+
+	enableBBClientd             = flag.Bool("executor.enable_bb_clientd", false, "Enables the bb_clientd isolation type, which uses a pre-running bb-clientd FUSE daemon to make CAS tree artifacts available at configurable paths without downloading them.")
+	bbClientdMountBase          = flag.String("executor.bb_clientd_mount_base", "", "Base directory of the bb-clientd FUSE mount (e.g. /mnt/bb-clientd). Required when --executor.enable_bb_clientd is set.")
+	bbClientdTreePathTemplate   = flag.String("executor.bb_clientd_tree_path_template", "{{.Base}}/tree/{{.Instance}}/{{.Hash}}-{{.Size}}", "Go template for constructing the path to a tree within the bb-clientd FUSE filesystem. Available fields: Base, Instance, Hash, Size.")
 )
 
 const (
@@ -54,6 +58,18 @@ func DockerSocket() string {
 
 func DefaultImage() string {
 	return *defaultImage
+}
+
+// BBClientdMountBase returns the configured base directory for the bb-clientd
+// FUSE mount, or an empty string if bb-clientd support is not enabled.
+func BBClientdMountBase() string {
+	return *bbClientdMountBase
+}
+
+// BBClientdTreePathTemplate returns the Go template string used to build
+// per-tree paths within the bb-clientd FUSE filesystem.
+func BBClientdTreePathTemplate() string {
+	return *bbClientdTreePathTemplate
 }
 
 // ExecutorProperties provides the bits of executor configuration that are
@@ -121,6 +137,14 @@ func GetExecutorProperties() *ExecutorProperties {
 			p.SupportedIsolationTypes = append(p.SupportedIsolationTypes, platform.SandboxContainerType)
 		} else {
 			log.Warning("Sandbox was enabled, but is unsupported outside of darwin. Ignoring.")
+		}
+	}
+
+	if *enableBBClientd {
+		if *bbClientdMountBase == "" {
+			log.Warning("bb_clientd isolation was enabled, but --executor.bb_clientd_mount_base is not set. Ignoring.")
+		} else {
+			p.SupportedIsolationTypes = append(p.SupportedIsolationTypes, platform.BBClientdContainerType)
 		}
 	}
 
